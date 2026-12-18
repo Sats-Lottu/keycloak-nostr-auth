@@ -38,7 +38,7 @@ public final class NostrIdentityProviderFactory extends AbstractIdentityProvider
                 .name(AUTHORIZATION_ORIGINS)
                 .label("Trusted signer authorization origins")
                 .helpText("Comma-separated HTTPS origins for remote signer authorization links. "
-                        + "Leave empty to allow any HTTPS origin and display it before opening the link.")
+                        + "Leave empty to block remote authorization links.")
                 .type(ProviderConfigProperty.STRING_TYPE)
                 .add()
                 .build();

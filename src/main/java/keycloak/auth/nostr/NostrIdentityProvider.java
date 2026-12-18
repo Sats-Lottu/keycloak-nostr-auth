@@ -2,6 +2,7 @@ package keycloak.auth.nostr;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Instant;
@@ -46,13 +47,20 @@ public final class NostrIdentityProvider extends AbstractIdentityProvider<Identi
         var auth = request.getAuthenticationSession();
         if (auth == null || request.getState() == null) return invalid(auth);
 
+        URI endpoint = URI.create(request.getRedirectUri());
+        String host = endpoint.getHost();
+        boolean local = "localhost".equals(host) || "127.0.0.1".equals(host) || "[::1]".equals(host);
+        if (host == null || endpoint.getRawUserInfo() != null || !("https".equals(endpoint.getScheme())
+                || (local && "http".equals(endpoint.getScheme())))) return invalid(auth);
+
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         String nonce = HexFormat.of().formatHex(bytes);
-        String verifyUrl = UriBuilder.fromUri(request.getRedirectUri()).path("verify").build().toASCIIString();
+        String verifyUrl = UriBuilder.fromUri(endpoint).path("verify").build().toASCIIString();
         auth.setAuthNote(note(), nonce);
         session.singleUseObjects().put(key("pending", nonce), LIFETIME, Map.of(
-                "url", verifyUrl, "expires", Long.toString(now() + LIFETIME)));
+                "url", verifyUrl, "session", auth.getParentSession().getId(), "tab", auth.getTabId(),
+                "expires", Long.toString(now() + LIFETIME)));
 
         return session.getProvider(LoginFormsProvider.class).setAuthenticationSession(auth)
                 .setAttribute("brokerState", request.getState().getEncoded())
@@ -60,7 +68,7 @@ public final class NostrIdentityProvider extends AbstractIdentityProvider<Identi
                 .setAttribute("authorizationOrigins", getConfig().getConfig()
                         .getOrDefault(NostrIdentityProviderFactory.AUTHORIZATION_ORIGINS, ""))
                 .setAttribute("verifyUrl", verifyUrl)
-                .setAttribute("finishUrl", UriBuilder.fromUri(request.getRedirectUri()).path("finish").build())
+                .setAttribute("finishUrl", UriBuilder.fromUri(endpoint).path("finish").build())
                 .createForm("kc-nostr-auth.ftl");
     }
 
@@ -92,6 +100,10 @@ public final class NostrIdentityProvider extends AbstractIdentityProvider<Identi
         return note() + ":" + session.getContext().getRealm().getId() + ":" + purpose + ":" + token;
     }
 
+    private static boolean active(Map<String, String> proof) {
+        return proof != null && Long.parseLong(proof.getOrDefault("expires", "0")) > now();
+    }
+
     private static long now() {
         return Instant.now().getEpochSecond();
     }
@@ -118,7 +130,9 @@ public final class NostrIdentityProvider extends AbstractIdentityProvider<Identi
             var objects = provider.session.singleUseObjects();
             String pendingKey = provider.key("pending", nonce);
             var pending = objects.get(pendingKey);
-            if (pending == null) return verification(false);
+            if (pending == null || pending.get("session") == null || pending.get("tab") == null) {
+                return verification(false);
+            }
 
             String actualUrl = provider.session.getContext().getUri().getRequestUri().toASCIIString();
             if (!actualUrl.equals(pending.get("url"))) return verification(false);
@@ -136,7 +150,9 @@ public final class NostrIdentityProvider extends AbstractIdentityProvider<Identi
 
             long remaining = expiresAt - now();
             if (remaining <= 0) return verification(false);
-            objects.put(provider.key("ready", nonce), remaining, Map.of("subject", pubkey));
+            objects.put(provider.key("ready", nonce), remaining,
+                    Map.of("expires", pending.get("expires"), "session", pending.get("session"),
+                            "tab", pending.get("tab"), "subject", pubkey));
             return verification(true);
         }
 
@@ -146,9 +162,16 @@ public final class NostrIdentityProvider extends AbstractIdentityProvider<Identi
         public Response finish(@FormParam("state") String state, @FormParam("nonce") String nonce) {
             if (state == null || nonce == null || !Nip98.NONCE.matcher(nonce).matches()) return provider.invalid(null);
             var auth = callback.getAndVerifyAuthenticationSession(state);
-            if (!nonce.equals(auth.getAuthNote(provider.note()))) return provider.invalid(auth);
-            var proof = provider.session.singleUseObjects().remove(provider.key("ready", nonce));
-            if (proof == null) return provider.invalid(auth);
+            if (auth == null || !nonce.equals(auth.getAuthNote(provider.note()))) return provider.invalid(auth);
+            var objects = provider.session.singleUseObjects();
+            String readyKey = provider.key("ready", nonce);
+            var ready = objects.get(readyKey);
+            if (!active(ready) || !auth.getParentSession().getId().equals(ready.get("session"))
+                    || !auth.getTabId().equals(ready.get("tab"))) return provider.invalid(auth);
+
+            // Only the request that atomically consumes the proof can finish.
+            var proof = objects.remove(readyKey);
+            if (!active(proof)) return provider.invalid(auth);
 
             provider.session.getContext().setAuthenticationSession(auth);
             auth.removeAuthNote(provider.note());

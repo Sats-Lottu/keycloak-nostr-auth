@@ -3,7 +3,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>keycloak.auth</groupId>
     <artifactId>keycloak-nostr-auth</artifactId>
-    <version>0.2.1</version>
+    <version>0.3.0</version>
     <licenses>
         <license><name>MIT</name><url>https://opensource.org/license/mit</url></license>
     </licenses>

@@ -9,7 +9,7 @@ function httpsUrl(value) {
 
 export function authorizationTarget(value, configuredOrigins) {
     const target = httpsUrl(value);
-    if (!target || !configuredOrigins.trim()) return target;
+    if (!target || !configuredOrigins.trim()) return null;
 
     const allowed = configuredOrigins.split(",").some(entry => {
         const value = entry.trim();

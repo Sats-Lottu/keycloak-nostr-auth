@@ -31,6 +31,8 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src" -w /src \
             maven:3.9.6-eclipse-temurin-21 mvn -B -ntp verify
+      - name: Test broker authorization in Keycloak
+        run: node --test src/test/integration/broker.mjs
       - name: Prepare release files
         if: github.ref_type == 'tag'
         run: |
